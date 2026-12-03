@@ -5,6 +5,7 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -31,6 +32,7 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.session.MediaController;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerSeekView;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
@@ -42,6 +44,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.giantscreen.GiantScreenController;
 import com.fongmi.android.tv.playback.PlaybackIntent;
 import com.fongmi.android.tv.player.LiveDanmaku;
 import com.fongmi.android.tv.player.PlayerManager;
@@ -72,6 +75,7 @@ import java.util.function.Consumer;
 
 public abstract class PlaybackActivity extends BaseActivity implements MediaController.Listener, Player.Listener, ServiceConnection {
 
+    private final GiantScreenController giantScreen = new GiantScreenController(this::onGiantScreenScale);
     private final DanmakuPlayerViewController danmakuController = new DanmakuPlayerViewController();
     private final LiveDanmaku liveDanmaku = new LiveDanmaku(danmakuController::post, this::onDanmakuState);
     private final List<ServiceReadyObserver<?>> serviceReadyObservers = new ArrayList<>();
@@ -98,6 +102,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private boolean bound;
     private boolean stop;
     private boolean lock;
+    private int giantScreenResizeMode = -1;
 
     protected MediaController controller() {
         return mController;
@@ -372,6 +377,26 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected void onSizeChanged(VideoSize size) {
+    }
+
+    /**
+     * 巨幕模式预补偿：校正后整帧 16:9 会被横向拉伸 21/16，先给播放器加 padding 压窄视频，拉伸后比例才正确。
+     */
+    private void onGiantScreenScale(float ratio, boolean giant) {
+        PlayerView view = getPlayerView();
+        if (view == null) return;
+        if (giant) {
+            if (giantScreenResizeMode < 0) giantScreenResizeMode = view.getResizeMode();
+            int width = view.getWidth() > 0 ? view.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            Rect padding = GiantScreenController.paddingFor(ratio, width);
+            view.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
+            view.setClipToPadding(false);
+        } else {
+            view.setPadding(0, 0, 0, 0);
+            if (giantScreenResizeMode >= 0) view.setResizeMode(giantScreenResizeMode);
+            giantScreenResizeMode = -1;
+        }
     }
 
     protected void onReclaim() {
@@ -1057,6 +1082,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     public void onVideoSizeChanged(@NonNull VideoSize size) {
         if (isNativePlaybackCurrent()) onSizeChanged(size);
+        if (!audioOnly) giantScreen.onVideoSize(size.width, size.height, size.pixelWidthHeightRatio);
     }
 
     @Override
@@ -1101,6 +1127,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onPause() {
         if (webView != null && !isInPictureInPictureMode()) webView.onPause();
+        giantScreen.onActivityPause();
         super.onPause();
         if (isRedirect()) pausePlayback();
     }
@@ -1122,6 +1149,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         detachPlayerView();
         liveDanmaku.close();
         danmakuController.close();
+        giantScreen.release();
         super.onDestroy();
         releasePlaybackService();
     }

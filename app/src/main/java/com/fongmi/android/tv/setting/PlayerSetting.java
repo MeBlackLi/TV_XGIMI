@@ -20,6 +20,15 @@ public class PlayerSetting {
     private static final int MAX_BACKGROUND = 2;
     private static final int DEFAULT_BUFFER = 3;
 
+    /** 巨幕模式：极米投影仪上播放 21:9 片源时是否自动开启（默认开） */
+    public static boolean isGiantScreen() {
+        return Prefers.getBoolean("giant_screen", true);
+    }
+
+    public static void putGiantScreen(boolean enable) {
+        Prefers.put("giant_screen", enable);
+    }
+
     public static boolean isDebug() {
         return Prefers.getBoolean("player_debug");
     }
